@@ -1,6 +1,5 @@
 package org.example.community.post.controller;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.example.community.global.auth.annotation.LoginUser;

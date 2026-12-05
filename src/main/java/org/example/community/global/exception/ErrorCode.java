@@ -50,6 +50,8 @@ public enum ErrorCode {
 
 
     // Post
+    SEARCH_UNSUPPORTED_CHARACTERS(HttpStatus.UNPROCESSABLE_ENTITY, "SEARCH_UNSUPPORTED_CHARACTERS", "검색어에는 문자와 숫자만 사용할 수 있습니다. 특수문자는 지원하지 않습니다."),
+
     // 존재하지 않는 게시글
     POST_NOT_FOUND(HttpStatus.NOT_FOUND, "POST_NOT_FOUND", "존재하지 않는 게시글입니다."),
 

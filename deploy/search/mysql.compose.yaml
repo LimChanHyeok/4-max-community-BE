@@ -19,6 +19,10 @@ services:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
       - --mysqlx=OFF
+      # Single-character sports terms (e.g. 골) must remain searchable.
+      # Changing this after index creation requires a restart AND rebuilding idx_posts_search.
+      - --ngram-token-size=${SEARCH_NGRAM_TOKEN_SIZE:-1}
+      - --innodb-ft-enable-stopword=OFF
     ports:
       # MySQL EC2의 사설 IP에만 바인딩한다. 보안 그룹에서도 백엔드만 허용한다.
       - "${MYSQL_BIND_IP:?MySQL EC2의 사설 IPv4 주소를 지정하세요}:3306:3306"
