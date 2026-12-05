@@ -12,6 +12,7 @@ import org.example.community.post.entity.Post;
 import org.example.community.post.dto.request.PostCreateRequest;
 import org.example.community.post.dto.response.*;
 import org.example.community.post.repository.PostRepository;
+import org.example.community.post.search.PostSearchPolicy;
 import org.example.community.post.service.viewcount.ViewCountBuffer;
 import org.example.community.user.entity.User;
 import org.example.community.user.repository.UserRepository;
@@ -43,6 +44,7 @@ public class PostService {
     private static final int MAX_SIZE = 50;
 
     private final PostRepository postRepository;
+    private final PostSearchPolicy searchPolicy;
     private final UserRepository userRepository;
     private final ImageRepository imageRepository;
     private final ViewCountBuffer viewCountBuffer;
@@ -62,9 +64,7 @@ public class PostService {
          * 1보다 작거나 MAX_SIZE보다 크면 BAD_REQUEST 예외 던짐
          */
         int validatedSize = validateSize(size);
-        List<String> searchTerms = keyword == null || keyword.isBlank()
-                ? List.of()
-                : List.of(keyword.strip().split("\\p{javaWhitespace}+"));
+        List<String> searchTerms = searchPolicy.parse(keyword);
 
         /**
          * 클라이언트가 보낸 cursor 문자열을 실제 게시글 id로 바꾸는 부분

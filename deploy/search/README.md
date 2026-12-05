@@ -35,6 +35,46 @@ MySQL 실행 설정을 변경할 때는 아래 순서로 적용한다.
 
 사전 확인과 실행 단계가 성공하면 다음 단계로 진행한다. MySQL 설정이 바뀔 때 이 절차를 사용한다. 실제 앱 계정의 `SELECT 1` 성공 여부는 Compose 헬스체크에서 확인한다.
 
+### #104 FULLTEXT 인덱스와 검색 전환
+
+2026-12-04 결정으로 앱 검색에서 LIKE 분기와 모드 설정을 제거했다.
+검색어가 있으면 항상 FULLTEXT + 1글자 ngram + 불리언 모드를 사용한다.
+검색어가 없으면 기존 일반 게시글 목록을 조회한다. `SEARCH_NGRAM_TOKEN_SIZE=1`만 허용한다.
+
+적용 순서는 다음과 같다. 여기의 절차는 코드 준비 내용이며 실행 완료 기록이 아니다.
+
+1. 기존 데이터·인덱스·서버 설정과 백업·복구 경로를 확인한다.
+2. 백엔드 배포 전에 MySQL 서버의 `mysql.compose.yaml`을 반영해 ngram 크기 1과
+   `--innodb-ft-enable-stopword=OFF`를 적용한다. 실제 변수를 확인한다.
+   백엔드 CD는 MySQL Compose를 자동 갱신하지 않으므로 별도 반영이 필요하다.
+3. 백엔드 runtime env의 `SEARCH_NGRAM_TOKEN_SIZE=1`을 확인하고 새 코드를 배포한다.
+   `SEARCH_MODE`는 더 이상 사용하지 않는다. search 프로필의 Flyway가 시작 과정에서
+   V2를 실행해 `idx_posts_search(title, content)`를 생성한다.
+   V1이나 이미 적용된 마이그레이션은 수정하지 않는다.
+4. 인덱스 생성 시간·용량·Flyway 성공 여부·글 건수를 확인한다. 긴 DDL은 기존 CD의
+   컨테이너 대기 시간(현재 150초)을 넘길 수 있으므로 배포 전에 소요 시간과 대기 정책을 확인한다.
+   실패 시 반복 배포로 DDL을 강제 재실행하지 않는다.
+5. 앱은 시작 시 MySQL ngram 변수·불용어 OFF·FULLTEXT 컬럼 구성을 검사하며,
+   불일치하면 시작을 중단한다. 서버의 MySQL에서 읽기 전용 쿼리를 직접 실행해 기존 글 ID의 결과를 검증하고,
+   로그인·제목/본문 교차 일치·한 글자 검색·최신순·커서 페이지를 확인한다.
+   프론트는 한 글자 검색 허용·특수문자 금지 규칙으로 즉시 검사하고 백엔드도 같은 문자 검사를 수행한다.
+   입력 규칙 조회 API는 사용하지 않는다.
+6. 프론트 연동과 검색 품질 확인을 마친 뒤 부하 시험한다.
+
+특수문자 정책은 **문자·숫자만 허용, 공백은 검색어 구분자로 사용**하는 것이다.
+`+`, `-`, `"`, `*`, `%`, `_` 등은 안내 후 422로 거절하며, 검색 조건에서 몰래 제거하지 않는다.
+각 검색어가 1글자 이상이면 허용한다. ‘골’ 및 ‘김민재 골’을 모두 지원하며 공백 입력은 일반 목록이다.
+프론트 검사를 우회한 API 요청에도 같은 검증이 적용된다.
+
+향후 ngram 크기를 바꾸어야 한다면 부하와 앱 요청을 멈추고 MySQL 시작 설정 변경·재시작 후
+FULLTEXT 인덱스를 새 크기로 재생성해야 한다. 서버 변수만 바꾸고 기존 인덱스를 재사용하면 안 된다.
+백엔드의 `SEARCH_NGRAM_TOKEN_SIZE`도 맞춘 뒤 재생성하고 같은 품질 확인을 반복한다.
+시작 검사는 현재 변수·컬럼을 확인할 뿐, 인덱스가 어느 크기로 생성됐는지 증명하지는 못하므로
+재생성 기록과 검증 결과를 남긴다. 재생성은 별도 실험 절차로 관리하며 V2를 고쳐 재실행하지 않는다.
+
+LIKE 기준 재측정이나 앱 복구가 필요하면 기존 LIKE 구현이 있는 이전 코드·이미지를 사용한다.
+현재 코드에는 모드 전환이 없다. 이전 앱 배포는 DB 마이그레이션 롤백이나 데이터 복구가 아니다.
+
 ### 초기화와 재시작
 
 최초 배포와 실행 설정 변경은 Compose를 실행해 반영한다. 이후 컨테이너 종료·서버 재부팅에 따른 자동 재시작은 Compose의 `restart: unless-stopped`가 담당한다. 별도 MySQL 재시작 스크립트나 서비스는 만들지 않는다. 직접 중지한 컨테이너는 자동으로 다시 시작하지 않는다.
@@ -158,3 +198,13 @@ openssl rand -hex 32
 
 - [AWS 콘솔에서 Parameter Store 생성](https://docs.aws.amazon.com/systems-manager/latest/userguide/sysman-paramstore-su-create.html)
 - [AWS CLI 복호화 조회](https://docs.aws.amazon.com/cli/latest/reference/ssm/get-parameters.html)
+
+
+### 2026-12-05 MySQL 설정 반영 기록
+
+검색 MySQL 서버에서 ngram 1·불용어 OFF를 적용하고 healthy·데이터 건수 유지를 확인했다.
+서버의 Compose 경로는 `/opt/community-search/mysql/mysql.compose.yaml`이며,
+비밀값 없는 실행 환경은 같은 디렉터리의 `mysql.runtime.env`다. 이후 이 구성으로 재실행할 때는
+`docker compose --env-file mysql.runtime.env -f mysql.compose.yaml up --detach --wait`를 사용한다.
+적용 전 DB 덤프와 이전 Compose는 `/srv/mysql/backups/pre-ngram1-20261205/`에 보관했다.
+FULLTEXT 인덱스와 새 앱 코드는 아직 적용하지 않았다.

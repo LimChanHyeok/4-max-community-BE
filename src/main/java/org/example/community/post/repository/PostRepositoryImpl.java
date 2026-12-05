@@ -11,6 +11,7 @@ import org.example.community.post.dto.response.PostDetailResponse;
 import org.example.community.post.dto.response.PostSummaryResponse;
 import org.example.community.post.dto.response.PostWriterResponse;
 import org.example.community.post.entity.QPost;
+import org.example.community.post.search.PostSearchPolicy;
 import org.example.community.user.entity.QUser;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -37,6 +38,7 @@ public class PostRepositoryImpl implements PostRepositoryCustom {
      */
     private final JPAQueryFactory queryFactory;
     private final NamedParameterJdbcTemplate jdbcTemplate;
+    private final PostSearchPolicy searchPolicy;
     // 같은 이미지 테이블 이지만 두번 leftJoin하기 위해 별칭을 사용함
     private static final QImage postImage = new QImage("postImage");
     private static final QImage writerProfileImage = new QImage("writerProfileImage");
@@ -84,12 +86,13 @@ public class PostRepositoryImpl implements PostRepositoryCustom {
     }
 
     private List<PostSummaryResponse> findSearchPostsByCursor(Long cursor, int limit, List<String> searchTerms) {
-        // 최신순 검색에서 PK를 역순으로 읽도록 지정한다.
         StringBuilder sql = new StringBuilder("""
                 SELECT p.id AS post_id, p.title, p.created_at,
                        p.like_count, p.comment_count, p.view_count,
                        u.id AS writer_id, u.nickname, i.image_url
-                FROM posts AS p FORCE INDEX (PRIMARY)
+                FROM posts AS p
+                """);
+        sql.append("""
                 JOIN users AS u ON u.id = p.user_id
                 LEFT JOIN images AS i ON i.image_type = 'USER' AND i.reference_id = u.id
                 WHERE 1 = 1
@@ -99,16 +102,8 @@ public class PostRepositoryImpl implements PostRepositoryCustom {
             sql.append(" AND p.id < :cursor");
             parameters.addValue("cursor", cursor);
         }
-        for (int index = 0; index < searchTerms.size(); index++) {
-            String parameter = "term" + index;
-            // QueryDSL contains와 동일하게 !, %, _를 검색어의 문자로 취급한다.
-            String term = searchTerms.get(index)
-                    .replace("!", "!!").replace("%", "!%").replace("_", "!_");
-            sql.append(" AND (p.title LIKE :").append(parameter)
-                    .append(" ESCAPE '!' OR p.content LIKE :").append(parameter)
-                    .append(" ESCAPE '!')");
-            parameters.addValue(parameter, "%" + term + "%");
-        }
+        sql.append(" AND MATCH(p.title, p.content) AGAINST (:searchQuery IN BOOLEAN MODE)");
+        parameters.addValue("searchQuery", searchPolicy.toBooleanQuery(searchTerms));
         sql.append(" ORDER BY p.id DESC LIMIT :limit");
 
         return jdbcTemplate.query(sql.toString(), parameters, (result, rowNumber) ->
